@@ -65,3 +65,6 @@ nunit-*.xml
 # User-specific files
 *.user
 *.suo
+
+
+src/Asta.API/.env
