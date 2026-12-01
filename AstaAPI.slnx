@@ -1,0 +1,5 @@
+<Solution>
+  <Project Path="src/Asta.API/Asta.API.csproj" />
+  <Project Path="src/AstaAPI.Application/AstaAPI.Application.csproj" Id="47cebe3d-7484-482e-a344-1403e47a631c" />
+  <Project Path="src/AstaAPI.Domain/AstaAPI.Domain.csproj" Id="16ba9bb9-250d-4b61-8e58-7d91a7bffe0a" />
+</Solution>

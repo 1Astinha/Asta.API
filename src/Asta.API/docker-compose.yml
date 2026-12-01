@@ -1,0 +1,92 @@
+services:
+  sqlserver:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    container_name: asta-sqlserver
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: "Developer"
+      MSSQL_SA_PASSWORD: "${DB_PASSWORD:?defina DB_PASSWORD em src/Asta.API/.env}"
+    ports:
+      - "1433:1433"
+    volumes:
+      - mssql-data:/var/opt/mssql
+    healthcheck:
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/1433"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    restart: unless-stopped
+
+  sqlserver-init:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    container_name: asta-sqlserver-init
+    depends_on:
+      sqlserver:
+        condition: service_healthy
+    env_file:
+      - ./.env
+    entrypoint: ["/bin/bash", "-c"]
+    command:
+      - |
+        set -euo pipefail
+
+        SQLCMD=/opt/mssql-tools18/bin/sqlcmd
+        TLS=(-C)
+        if [ ! -x "$$SQLCMD" ]; then
+          SQLCMD=/opt/mssql-tools/bin/sqlcmd
+          TLS=()
+        fi
+
+        for _ in $$(seq 1 60); do
+          "$$SQLCMD" -S sqlserver -U sa -P "$$DB_PASSWORD" "$${TLS[@]}" -Q "SELECT 1" >/dev/null 2>&1 && break
+          sleep 2
+        done
+
+        quote() { printf '%s' "$$1" | sed "s/'/''/g"; }
+        ident() { printf '%s' "$$1" | sed 's/]/]]/g'; }
+
+        LOGIN=$$(ident "$$DB_USER")
+        PASS=$$(quote "$$DB_PASSWORD")
+        DB=$$(ident "$$SCHEMA")
+
+        "$$SQLCMD" -S sqlserver -U sa -P "$$DB_PASSWORD" "$${TLS[@]}" -b -Q "
+        IF NOT EXISTS (SELECT 1 FROM sys.server_principals WHERE name = N'$$LOGIN')
+          CREATE LOGIN [$$LOGIN] WITH PASSWORD = N'$$PASS', CHECK_POLICY = OFF;
+        IF NOT EXISTS (SELECT 1 FROM sys.databases WHERE name = N'$$DB')
+          CREATE DATABASE [$$DB];
+        "
+
+        "$$SQLCMD" -S sqlserver -U sa -P "$$DB_PASSWORD" "$${TLS[@]}" -b -d "$$SCHEMA" -Q "
+        SET NOCOUNT ON;
+
+        IF DATABASE_PRINCIPAL_ID(N'$$LOGIN') IS NULL
+          CREATE USER [$$LOGIN] FOR LOGIN [$$LOGIN] WITH DEFAULT_SCHEMA = dbo;
+
+        IF DATABASE_PRINCIPAL_ID(N'asta_app') IS NULL
+          CREATE ROLE [asta_app];
+
+        IF NOT EXISTS (SELECT 1 FROM sys.database_role_members drm
+                       JOIN sys.database_principals r ON r.principal_id = drm.role_principal_id
+                       JOIN sys.database_principals m ON m.principal_id = drm.member_principal_id
+                       WHERE r.name = N'asta_app' AND m.name = N'$$LOGIN')
+          ALTER ROLE [asta_app] ADD MEMBER [$$LOGIN];
+
+        IF EXISTS (SELECT 1 FROM sys.database_role_members drm
+                   JOIN sys.database_principals r ON r.principal_id = drm.role_principal_id
+                   JOIN sys.database_principals m ON m.principal_id = drm.member_principal_id
+                   WHERE r.name = N'db_owner' AND m.name = N'$$LOGIN')
+          EXEC(N'ALTER ROLE db_owner DROP MEMBER ' + QUOTENAME(N'$$LOGIN'));
+
+        GRANT SELECT, INSERT, UPDATE, DELETE ON SCHEMA::dbo TO [asta_app];
+        GRANT EXECUTE ON SCHEMA::dbo TO [asta_app];
+
+        DENY ALTER ON DATABASE::[$$DB] TO [asta_app];
+        DENY CREATE TABLE, CREATE VIEW, CREATE PROCEDURE, CREATE FUNCTION, CREATE TYPE, CREATE SYNONYM ON DATABASE::[$$DB] TO [asta_app];
+        "
+
+        echo "init ok: login $$DB_USER (DML + EXECUTE), database $$SCHEMA, admin sa"
+    restart: "no"
+
+volumes:
+  mssql-data:
