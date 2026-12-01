@@ -1,4 +1,26 @@
 services:
+  redis:
+    image: redis:7-alpine
+    container_name: asta-redis
+    env_file:
+      - ./.env
+    entrypoint: ["/bin/sh", "/usr/local/etc/redis/entrypoint.sh"]
+    command: ["redis-server", "/usr/local/etc/redis/redis.conf"]
+    ports:
+      - "6379:6379"
+    volumes:
+      - ./redis:/usr/local/etc/redis:ro
+      - redis-data:/data
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - redis-cli --no-auth-warning -u "redis://admin:$${REDIS_ADMIN_PASSWORD}@127.0.0.1:6379" ping | grep -q PONG
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    restart: unless-stopped
+
   sqlserver:
     image: mcr.microsoft.com/mssql/server:2022-latest
     container_name: asta-sqlserver
@@ -90,3 +112,4 @@ services:
 
 volumes:
   mssql-data:
+  redis-data:
