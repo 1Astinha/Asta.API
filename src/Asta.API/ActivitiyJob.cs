@@ -12,7 +12,7 @@ public sealed class ActivityWorker(
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        var loopTime = TimeSpan.FromSeconds(30);
+        TimeSpan loopTime = TimeSpan.FromSeconds(30);
 
         while (!stoppingToken.IsCancellationRequested)
         {
@@ -38,6 +38,7 @@ public sealed class ActivityWorker(
                 await documentStore.SaveAsync(RecentKey, recent);
                 await documentStore.SaveAsync(LastKey, next, TimeSpan.FromMinutes(10));
                 await activityEventService.PublishAsync(next);
+                loopTime = TimeSpan.FromSeconds(next.TimeToNext);
             }
             catch (Exception exception) when (exception is not OperationCanceledException)
             {
