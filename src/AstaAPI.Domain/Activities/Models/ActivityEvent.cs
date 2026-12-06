@@ -8,5 +8,6 @@ namespace AstaAPI.Domain.Activities.Models
         public string Note { get; init; } = string.Empty;
         public DateTime CreatedAt { get; init; }
         public List<ActivityDetail> Details { get; init; } = [];
+        public int TimeToNext { get; init; }
     }
 }
