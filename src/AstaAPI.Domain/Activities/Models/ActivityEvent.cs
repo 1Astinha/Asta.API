@@ -6,5 +6,7 @@ namespace AstaAPI.Domain.Activities.Models
     {
         public ActivityType Type { get; init; }
         public string Note { get; init; } = string.Empty;
+        public DateTime CreatedAt { get; init; }
+        public List<ActivityDetail> Details { get; init; } = [];
     }
 }
