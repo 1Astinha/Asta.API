@@ -68,3 +68,4 @@ nunit-*.xml
 
 
 src/Asta.API/.env
+src/Asta.API/appsettings.Development.json

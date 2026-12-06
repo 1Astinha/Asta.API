@@ -1,5 +1,6 @@
 using AstaAPI.Application;
 using AstaAPI.Domain.Activities.Contracts;
+using AstaAPI.Domain.Contracts;
 using StackExchange.Redis;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -46,9 +47,12 @@ builder.Services.AddSingleton<IConnectionMultiplexer>(_ =>
         var host = builder.Configuration["Redis:Host"] ?? "localhost";
         var port = builder.Configuration["Redis:Port"] ?? "6379";
         var user = builder.Configuration["Redis:User"] ?? "asta";
-        var password =
-            builder.Configuration["Redis:Password"]
-            ?? builder.Configuration["REDIS_APP_PASSWORD"];
+        var password = builder.Configuration["Redis:Password"];
+
+        if (string.IsNullOrWhiteSpace(password))
+        {
+            password = builder.Configuration["REDIS_APP_PASSWORD"];
+        }
 
         if (string.IsNullOrWhiteSpace(password))
         {
@@ -73,6 +77,44 @@ builder.Services.AddSingleton<IActivityEventService>(services =>
         services.GetRequiredService<ILogger<ActivityEventService>>()
     )
 );
+
+builder.Services.AddSingleton<IDocumentStore>(services =>
+    new RedisDocumentStore(services.GetRequiredService<IConnectionMultiplexer>())
+);
+
+// Cérebro do Asta. Trocar de LLM = trocar só a implementação de ILlmClient.
+builder.Services.AddHttpClient("llm", client => client.Timeout = TimeSpan.FromSeconds(120));
+
+builder.Services.AddSingleton<ILlmClient>(services =>
+{
+    var apiKey = builder.Configuration["Llm:ApiKey"];
+
+    if (string.IsNullOrWhiteSpace(apiKey))
+    {
+        apiKey = builder.Configuration["OPENCODE_API_KEY"];
+    }
+
+    if (string.IsNullOrWhiteSpace(apiKey))
+    {
+        throw new InvalidOperationException(
+            "Defina OPENCODE_API_KEY no src/Asta.API/.env (chave do OpenCode Go)."
+        );
+    }
+
+    return new OpenCodeGoLlmClient(
+        services.GetRequiredService<IHttpClientFactory>().CreateClient("llm"),
+        builder.Configuration["Llm:Endpoint"] ?? "https://opencode.ai/zen/go/v1",
+        builder.Configuration["Llm:Model"] ?? "deepseek-v4.1-flash",
+        apiKey
+    );
+});
+
+builder.Services.AddSingleton<IActivityBrain>(services =>
+    new ActivityBrainService(services.GetRequiredService<ILlmClient>())
+);
+
+
+builder.Services.AddHostedService<ActivityWorker>();
 
 var app = builder.Build();
 

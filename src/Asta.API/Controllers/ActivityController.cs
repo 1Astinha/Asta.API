@@ -66,6 +66,11 @@ public sealed class ActivityController : ControllerBase
                     {
                         activity = activity.Type.ToString().ToLowerInvariant(),
                         note = activity.Note,
+                        details = activity.Details.Select(detail => new
+                        {
+                            kind = detail.Kind,
+                            value = detail.Value,
+                        }),
                     }
                 );
 

@@ -1,38 +1,50 @@
 ﻿using AstaAPI.Domain.Activities.Contracts;
-using AstaAPI.Domain.Activities.Enums;
 using AstaAPI.Domain.Activities.Models;
+using AstaAPI.Domain.Contracts;
 
 public sealed class ActivityWorker(
     IServiceScopeFactory serviceScopeFactory,
     ILogger<ActivityWorker> logger) : BackgroundService
 {
+    private const string RecentKey = "asta:activities:recent";
+    private const string LastKey = "asta:activities:last";
+    private const int RecentLimit = 20;
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-
-        /** TODO:
-         * - Implementar o client com a LLM 
-         * - Montar o payload para o a LLM 
-         * - Obter a resposta da LLM e publicar no Redis
-         * - Salvar o ultimo evento no redis com TTL
-         * */
-        var loopTimeInMinutes = TimeSpan.FromMinutes(2);
+        var loopTime = TimeSpan.FromSeconds(30);
 
         while (!stoppingToken.IsCancellationRequested)
         {
-            using var scope = serviceScopeFactory.CreateScope();
-
-            var activityEventService = scope.ServiceProvider
-                .GetRequiredService<IActivityEventService>();
-
-            var activityEvent = new ActivityEvent
+            try
             {
-                Type = ActivityType.Sleep,
-                Note = "cron: ciclo de sono iniciado (10 min)"
-            };
+                using var scope = serviceScopeFactory.CreateScope();
 
-            await activityEventService.PublishAsync(activityEvent);
+                var activityEventService = scope.ServiceProvider
+                    .GetRequiredService<IActivityEventService>();
+                var documentStore = scope.ServiceProvider.GetRequiredService<IDocumentStore>();
+                var brain = scope.ServiceProvider.GetRequiredService<IActivityBrain>();
 
-            await Task.Delay(loopTimeInMinutes, stoppingToken);
+                var recent = await documentStore.GetAsync<List<ActivityEvent>>(RecentKey) ?? [];
+                var next = await brain.GetNextActivityAsync(recent, stoppingToken);
+
+                recent.Add(next);
+
+                if (recent.Count > RecentLimit)
+                {
+                    recent.RemoveRange(0, recent.Count - RecentLimit);
+                }
+
+                await documentStore.SaveAsync(RecentKey, recent);
+                await documentStore.SaveAsync(LastKey, next, TimeSpan.FromMinutes(10));
+                await activityEventService.PublishAsync(next);
+            }
+            catch (Exception exception) when (exception is not OperationCanceledException)
+            {
+                logger.LogError(exception, "Falha no ciclo do cérebro do Asta");
+            }
+
+            await Task.Delay(loopTime, stoppingToken);
         }
     }
 }
