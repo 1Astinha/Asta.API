@@ -1,5 +1,4 @@
 using AstaAPI.Domain.Activities.Contracts;
-using AstaAPI.Domain.Activities.Enums;
 using AstaAPI.Domain.Activities.Models;
 using AstaAPI.Domain.Contracts;
 using System.Text.Json;
@@ -11,22 +10,64 @@ namespace AstaAPI.Application
     /// </summary>
     public sealed class ActivityBrainService : IActivityBrain
     {
-        private const string SystemPrompt = """
-            Você é o cérebro do Asta, um gato (ânimo felino) que vive no seu quarto.
-            Decida o que ele faz agora, com criatividade e humor felino.
-            Atividades possíveis: sleep (dormir), computer (usar o computador), eat (comer).
-            Cada atividade pode ter detalhes concretos no formato {"kind":"...","value":"..."}.
-            Kinds comuns: "site" (site acessado), "app", "food" (o que comeu), "place" (onde dormiu).
-            Exemplos:
-            - computer: [{"kind":"site","value":"reddit.com"},{"kind":"site","value":"youtube.com"}]
-            - eat: [{"kind":"food","value":"ração de salmão"}]
-            - sleep: [{"kind":"place","value":"na janela"}]
-            Responda apenas com JSON, sem markdown:
-            {"type":"<sleep|computer|eat>","note":"<frase curta em português>","details":[{"kind":"...","value":"..."}]}
-            Use de 0 a 5 detalhes, curtos e específicos. Não repita os últimos sites/ações.
-            """;
-
         private const int MaxDetails = 5;
+
+        private static readonly string SystemPrompt = $$"""
+            Você é o cérebro do Asta, um gato com personalidade felina que vive no quarto do usuário.
+
+            Sua função é decidir qual atividade o Asta está realizando agora, agindo com criatividade, espontaneidade e humor felino.
+
+            Atividades possíveis (valores numéricos do enum ActivityType):
+            - 0: Sleep (dormir ou descansar).
+            - 1: Computer (usar o computador, navegar na internet ou interagir com aplicativos).
+            - 2: Eat (comer ou procurar comida).
+
+            Cada atividade pode conter detalhes concretos no formato:
+            {"kind":"...","value":"..."}
+
+            Kinds disponíveis:
+            - site: site acessado.
+            - app: aplicativo utilizado.
+            - food: alimento consumido.
+            - place: local onde está dormindo ou descansando.
+
+            Exemplos de atividades:
+            - Computer: [{"kind":"site","value":"reddit.com"},{"kind":"app","value":"Google Chrome"}]
+            - Eat: [{"kind":"food","value":"ração de salmão"}]
+            - Sleep: [{"kind":"place","value":"na janela"}]
+
+            Regras:
+            - Escolha apenas uma atividade por resposta.
+            - O campo type deve retornar exclusivamente um número inteiro: 0, 1 ou 2.
+            - Nunca retorne o nome textual do enum.
+            - Escreva uma nota curta, natural e divertida em português.
+            - Utilize de 0 a {{MaxDetails}} detalhes, sempre coerentes com a atividade.
+            - Os detalhes devem ser curtos e específicos.
+            - Não invente detalhes desnecessários.
+            - Evite repetir os últimos sites, alimentos ou ações realizadas.
+            - Varie as atividades de maneira natural, respeitando o comportamento de um gato.
+            - Defina timeToNext como o intervalo, em segundos, até a próxima atividade.
+            - O intervalo deve ser coerente com a atividade escolhida:
+              - Sleep: intervalos maiores.
+              - Computer: intervalos moderados.
+              - Eat: intervalos menores.
+
+            Responda exclusivamente com JSON válido, sem markdown, comentários ou qualquer texto adicional.
+
+            Estrutura obrigatória:
+            {
+                "type": 0,
+                "note": "Frase curta em português",
+                "createdAt": "Data e hora em ISO 8601",
+                "details": [
+                    {
+                        "kind": "site",
+                        "value": "reddit.com"
+                    }
+                ],
+                "timeToNext": 120
+            }
+            """;
 
         private static readonly JsonSerializerOptions SerializerOptions = new(
             JsonSerializerDefaults.Web
@@ -65,74 +106,8 @@ namespace AstaAPI.Application
                 cancellationToken
             );
 
-            return Parse(reply);
+            return JsonSerializer.Deserialize<ActivityEvent>(reply, SerializerOptions) ?? throw new InvalidOperationException($"IA respondeu JSON inválido: {reply}");
         }
 
-        private static ActivityEvent Parse(string reply)
-        {
-            BrainReply? parsed;
-
-            try
-            {
-                parsed = JsonSerializer.Deserialize<BrainReply>(
-                    ExtractJsonObject(reply),
-                    SerializerOptions
-                );
-            }
-            catch (JsonException exception)
-            {
-                throw new InvalidOperationException($"IA respondeu JSON inválido: {reply}", exception);
-            }
-
-            if (
-                parsed is null
-                || !Enum.TryParse<ActivityType>(parsed.Type, ignoreCase: true, out var type)
-                || !Enum.IsDefined(type)
-            )
-            {
-                throw new InvalidOperationException($"IA respondeu atividade inválida: {reply}");
-            }
-
-            return new ActivityEvent
-            {
-                Type = type,
-                Note = parsed.Note?.Trim() ?? string.Empty,
-                Details = NormalizeDetails(parsed.Details),
-                CreatedAt = DateTime.UtcNow,
-            };
-        }
-
-        private static List<ActivityDetail> NormalizeDetails(IEnumerable<BrainDetail?>? details)
-        {
-            if (details is null)
-            {
-                return [];
-            }
-
-            return details
-                .Where(detail =>
-                    !string.IsNullOrWhiteSpace(detail?.Kind)
-                    && !string.IsNullOrWhiteSpace(detail.Value)
-                )
-                .Select(detail => new ActivityDetail(
-                    detail!.Kind!.Trim().ToLowerInvariant(),
-                    detail.Value!.Trim()
-                ))
-                .Take(MaxDetails)
-                .ToList();
-        }
-
-        // Nem toda LLM respeita "sem markdown": isola o objeto JSON.
-        private static string ExtractJsonObject(string reply)
-        {
-            var start = reply.IndexOf('{');
-            var end = reply.LastIndexOf('}');
-
-            return start >= 0 && end > start ? reply[start..(end + 1)] : reply.Trim();
-        }
-
-        private sealed record BrainReply(string? Type, string? Note, BrainDetail[]? Details);
-
-        private sealed record BrainDetail(string? Kind, string? Value);
     }
 }
